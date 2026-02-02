@@ -193,7 +193,8 @@ conversation:
   extract_entities_prompt: |
     ## 任务
     用户提供的文本中，提取所有符合以下实体类型的实体：
-    EntityTypes: [Person, Organization, Location, Product, Event, Date, Work, Concept, Resource, Category, Operation]
+    EntityTypes: [Person, Organization, Location, Product, Event, Date, Work, Concept, Resource, Category, Operation, 
+                  Term, Standard, Regulation, Equipment, Process, Method, Case]
 
     ## 要求
     1. 提取结果必须以JSON数组格式输出
@@ -217,6 +218,18 @@ conversation:
     - Resource: 自然资源、信息资源、工具等
     - Category: 分类、类别、领域等
     - Operation: 操作、动作、方法、过程等
+    - Term: 专业术语、概念名称（如"连续批"、"稳态"、"RTRT"、"清洁验证"）
+    - Standard: 标准、规范（如"GMP"、"ISO 13485"）
+    - Regulation: 法规、法规要求（如"FDA 21 CFR Part 211"）
+    - Equipment: 设备、仪器（如"连续压片机"、"清洁设备"）
+    - Process: 工艺、流程（如"连续生产工艺"）
+    - Method: 方法、验证方法（如"擦拭法"、"淋洗法"）
+    - Case: 案例、参考案例（如"XX公司验证报告"）
+    
+    ## 术语提取特别要求
+    1. 对于术语（Term），必须提取其标准名称和可能的同义词
+    2. 如果术语有多种表达方式，在 description 中列出同义词
+    3. 例如："连续批"的同义词可能包括"连续批次"、"连续生产批次"
 
     ## 提取步骤
     1. 仔细阅读文本，识别可能的实体
@@ -474,6 +487,34 @@ conversation:
         "strength": 6
       }
     ]
+
+  extract_structure_metadata_prompt: |
+    ## 任务
+    从以下文档内容中，提取四维结构信息：
+    
+    1. **技术模块**：文档涉及的主要设备、工艺或系统
+    2. **法规要求**：文档引用的法规、标准或指南
+    3. **验证方法**：文档描述的验证、测试或分析方法
+    4. **案例参考**：文档中的案例、报告或实际应用
+    
+    ## 输出格式
+    以 JSON 格式输出：
+    {
+      "technical_module": "主要技术模块名称",
+      "regulation_requirement": ["法规1", "法规2"],
+      "verification_method": ["方法1", "方法2"],
+      "case_reference": ["案例1", "案例2"]
+    }
+    
+    ## 要求
+    - 如果某个维度没有相关信息，对应字段为空数组或空字符串
+    - 法规要求要提取完整的法规名称（如"FDA 21 CFR Part 211"）
+    - 验证方法要提取具体方法名称
+    - 案例参考要提取可识别的案例标识
+    - 只输出 JSON，不要输出任何解释或额外内容
+    
+    文档内容：
+    {{content}}
 
   generate_questions_prompt: |
     你是一个专业的问题生成助手。你的任务是根据给定的【主要内容】生成用户可能会问的相关问题。

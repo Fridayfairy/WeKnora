@@ -3,23 +3,23 @@ FROM golang:1.24-bookworm AS builder
 
 WORKDIR /app
 
-# 通过构建参数接收敏感信息
+# 通过构建参数接收敏感信息（目前主要用于 GOPRIVATE/GOSUMDB，可按需配置）
 ARG GOPRIVATE_ARG
 ARG GOPROXY_ARG
 ARG GOSUMDB_ARG=off
-ARG APK_MIRROR_ARG
 
-# 设置Go环境变量
+# 设置 Go 环境变量，默认使用国内 Go 代理以减少超时
 ENV GOPRIVATE=${GOPRIVATE_ARG}
-ENV GOPROXY=${GOPROXY_ARG}
 ENV GOSUMDB=${GOSUMDB_ARG}
+ENV GOPROXY=${GOPROXY_ARG:-https://goproxy.cn,direct}
 
-# Install dependencies
-RUN if [ -n "$APK_MIRROR_ARG" ]; then \
-        sed -i "s@deb.debian.org@${APK_MIRROR_ARG}@g" /etc/apt/sources.list.d/debian.sources; \
-    fi && \
+# Install dependencies（使用清华 Debian 镜像，避免 deb.debian.org 网络不通）
+RUN sed -i 's@URIs: http://deb.debian.org/debian@URIs: https://mirrors.tuna.tsinghua.edu.cn/debian@g' /etc/apt/sources.list.d/debian.sources && \
+    sed -i 's@URIs: http://deb.debian.org/debian-security@URIs: https://mirrors.tuna.tsinghua.edu.cn/debian-security@g' /etc/apt/sources.list.d/debian.sources && \
     apt-get update && \
-    apt-get install -y git build-essential
+    apt-get install -y git build-essential && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
 
 # Install migrate tool
 RUN go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
@@ -51,17 +51,23 @@ FROM debian:12.12-slim
 
 WORKDIR /app
 
-ARG APK_MIRROR_ARG
-
 # Create a non-root user first
 RUN useradd -m -s /bin/bash appuser
 
-RUN if [ -n "$APK_MIRROR_ARG" ]; then \
-        sed -i "s@deb.debian.org@${APK_MIRROR_ARG}@g" /etc/apt/sources.list.d/debian.sources; \
-    fi && \
+# Step 1: 使用 HTTP 清华源安装 ca-certificates（避免 HTTPS 证书循环依赖）
+RUN sed -i 's@URIs: http://deb.debian.org/debian@URIs: http://mirrors.tuna.tsinghua.edu.cn/debian@g' /etc/apt/sources.list.d/debian.sources && \
+    sed -i 's@URIs: http://deb.debian.org/debian-security@URIs: http://mirrors.tuna.tsinghua.edu.cn/debian-security@g' /etc/apt/sources.list.d/debian.sources && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# Step 2: 切换为 HTTPS 清华源并安装其余运行时依赖
+RUN sed -i 's@URIs: http://mirrors.tuna.tsinghua.edu.cn/debian@URIs: https://mirrors.tuna.tsinghua.edu.cn/debian@g' /etc/apt/sources.list.d/debian.sources && \
+    sed -i 's@URIs: http://mirrors.tuna.tsinghua.edu.cn/debian-security@URIs: https://mirrors.tuna.tsinghua.edu.cn/debian-security@g' /etc/apt/sources.list.d/debian.sources && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
-        build-essential postgresql-client default-mysql-client ca-certificates tzdata sed curl bash vim wget \
+        build-essential postgresql-client default-mysql-client tzdata sed curl bash vim wget \
         python3 python3-pip python3-dev libffi-dev libssl-dev \
         nodejs npm && \
     python3 -m pip install --break-system-packages --upgrade pip setuptools wheel && \

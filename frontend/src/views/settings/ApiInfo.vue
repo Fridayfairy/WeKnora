@@ -170,7 +170,8 @@ const loadInfo = async () => {
 }
 
 const openApiDoc = () => {
-  window.open('https://github.com/Tencent/WeKnora/blob/main/docs/API.md', '_blank')
+  // External link removed for Simple&Smart customization
+  // window.open('https://github.com/Tencent/WeKnora/blob/main/docs/API.md', '_blank')
 }
 
 const copyApiKey = async () => {

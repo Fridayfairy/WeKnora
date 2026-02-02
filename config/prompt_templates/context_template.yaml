@@ -63,3 +63,44 @@ templates:
       - 直接回答问题，不要重复问题
       - 如果资料中没有相关信息，请说明
       - 保持回答简洁准确
+
+  - id: "structured_context"
+    name: "结构化上下文模板"
+    description: "支持四维结构的上下文模板"
+    has_knowledge_base: true
+    content: |
+      请根据以下结构化参考资料回答用户问题。
+      
+      ## 参考资料（按四维结构组织）
+      
+      ### 技术模块
+      {{#if technical_modules}}
+      {{technical_modules}}
+      {{/if}}
+      
+      ### 法规要求
+      {{#if regulations}}
+      {{regulations}}
+      {{/if}}
+      
+      ### 验证方法
+      {{#if verification_methods}}
+      {{verification_methods}}
+      {{/if}}
+      
+      ### 案例参考
+      {{#if case_references}}
+      {{case_references}}
+      {{/if}}
+      
+      ### 其他相关信息
+      {{contexts}}
+      
+      ## 用户问题
+      {{query}}
+      
+      ## 回答要求
+      1. 优先使用结构化信息（技术模块、法规、验证方法、案例）
+      2. 跨维度综合信息，提供全面答案
+      3. 使用标准术语（参考知识图谱中的术语本体）
+      4. 明确标注信息来源的维度

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -152,6 +153,12 @@ func (b *graphBuilder) extractEntities(ctx context.Context, chunk *types.Chunk) 
 			log.WithField("entity", entity).Warn("Invalid entity with empty title or description")
 			continue
 		}
+		
+		// For Term entities, extract synonyms from description and create synonym relationships
+		if entity.Type == "Term" {
+			b.processTermSynonyms(ctx, entity, chunk.ID)
+		}
+		
 		if existEntity, exists := b.entityMapByTitle[entity.Title]; !exists {
 			// This is a new entity
 			entity.ID = uuid.New().String()
@@ -178,6 +185,65 @@ func (b *graphBuilder) extractEntities(ctx context.Context, chunk *types.Chunk) 
 
 	log.Infof("Completed entity extraction for chunk %s: %d entities", chunk.ID, len(entities))
 	return entities, nil
+}
+
+// processTermSynonyms 根据术语实体的描述信息，尝试抽取同义词并写入关系表
+func (b *graphBuilder) processTermSynonyms(ctx context.Context, entity *types.Entity, chunkID string) {
+	log := logger.GetLogger(ctx)
+	if entity == nil || entity.Title == "" || entity.Description == "" {
+		return
+	}
+
+	synonyms := extractSynonymsFromDescription(entity.Description)
+	if len(synonyms) == 0 {
+		return
+	}
+
+	for _, syn := range synonyms {
+		syn = strings.TrimSpace(syn)
+		if syn == "" || syn == entity.Title {
+			continue
+		}
+
+		rel := &types.Relationship{
+			ID:          uuid.New().String(),
+			Source:      entity.Title, // 标准术语
+			Target:      syn,          // 同义词
+			Description: fmt.Sprintf("'%s' 是 '%s' 的同义词", syn, entity.Title),
+			Strength:    9,
+			ChunkIDs:    []string{chunkID},
+		}
+
+		key := fmt.Sprintf("%s#%s", rel.Source, rel.Target)
+		b.relationshipMap[key] = rel
+		log.Debugf("Added synonym relationship: %s -> %s", rel.Source, rel.Target)
+	}
+}
+
+var synonymPattern = regexp.MustCompile(`(?:也称|又名|包括|如|例如|可能包括|同义词|别名)[:：]?\s*([“"']?[^，；。、\s]+[”"']?(?:[，；。、]\s*[“"']?[^，；。、\s]+[”"']?)*)`)
+
+// extractSynonymsFromDescription 从实体描述中解析潜在的同义词列表
+func extractSynonymsFromDescription(description string) []string {
+	matches := synonymPattern.FindAllStringSubmatch(description, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+
+	synonyms := make([]string, 0)
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		segment := m[1]
+		parts := regexp.MustCompile(`[，；。、]`).Split(segment, -1)
+		for _, p := range parts {
+			p = strings.TrimSpace(strings.Trim(p, "“”\"'"))
+			if p != "" {
+				synonyms = append(synonyms, p)
+			}
+		}
+	}
+	return synonyms
 }
 
 // extractRelationships extracts relationships between entities

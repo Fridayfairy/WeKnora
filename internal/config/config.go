@@ -58,8 +58,9 @@ type ConversationConfig struct {
 	RewritePromptUser          string         `yaml:"rewrite_prompt_user"           json:"rewrite_prompt_user"`
 	SimplifyQueryPrompt        string         `yaml:"simplify_query_prompt"         json:"simplify_query_prompt"`
 	SimplifyQueryPromptUser    string         `yaml:"simplify_query_prompt_user"    json:"simplify_query_prompt_user"`
-	ExtractEntitiesPrompt      string         `yaml:"extract_entities_prompt"       json:"extract_entities_prompt"`
-	ExtractRelationshipsPrompt string         `yaml:"extract_relationships_prompt"  json:"extract_relationships_prompt"`
+	ExtractEntitiesPrompt        string `yaml:"extract_entities_prompt"         json:"extract_entities_prompt"`
+	ExtractRelationshipsPrompt   string `yaml:"extract_relationships_prompt"    json:"extract_relationships_prompt"`
+	ExtractStructureMetadataPrompt string `yaml:"extract_structure_metadata_prompt" json:"extract_structure_metadata_prompt"`
 	// GenerateQuestionsPrompt is used to generate questions for document chunks to improve recall
 	GenerateQuestionsPrompt string `yaml:"generate_questions_prompt" json:"generate_questions_prompt"`
 }

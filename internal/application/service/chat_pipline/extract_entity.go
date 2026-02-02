@@ -23,15 +23,17 @@ type PluginExtractEntity struct {
 	template          *types.PromptTemplateStructured // Template for generating prompts
 	knowledgeBaseRepo interfaces.KnowledgeBaseRepository
 	knowledgeRepo     interfaces.KnowledgeRepository
+	graphRepo         interfaces.RetrieveGraphRepository // Graph repository for term normalization
 }
 
-// NewPluginRewrite creates a new query rewriting plugin instance
+// NewPluginExtractEntity creates a new entity extraction plugin instance
 // Also registers the plugin with the event manager
 func NewPluginExtractEntity(
 	eventManager *EventManager,
 	modelService interfaces.ModelService,
 	knowledgeBaseRepo interfaces.KnowledgeBaseRepository,
 	knowledgeRepo interfaces.KnowledgeRepository,
+	graphRepo interfaces.RetrieveGraphRepository,
 	config *config.Config,
 ) *PluginExtractEntity {
 	res := &PluginExtractEntity{
@@ -39,6 +41,7 @@ func NewPluginExtractEntity(
 		template:          config.ExtractManager.ExtractEntity,
 		knowledgeBaseRepo: knowledgeBaseRepo,
 		knowledgeRepo:     knowledgeRepo,
+		graphRepo:         graphRepo,
 	}
 	eventManager.Register(res)
 	return res
@@ -146,7 +149,74 @@ func (p *PluginExtractEntity) OnEvent(ctx context.Context,
 	}
 	logger.Debugf(ctx, "extracted node: %v", nodes)
 	chatManage.Entity = nodes
+	
+	// Normalize terms in query using knowledge graph
+	normalizedQuery := p.normalizeTermsInQuery(ctx, chatManage.RewriteQuery, enabledKBIDs, entityKnowledge)
+	if normalizedQuery != chatManage.RewriteQuery {
+		logger.Infof(ctx, "Query normalized: '%s' -> '%s'", chatManage.RewriteQuery, normalizedQuery)
+		chatManage.RewriteQuery = normalizedQuery
+	}
+	
 	return next()
+}
+
+// normalizeTermsInQuery normalizes terms in query using knowledge graph synonyms
+func (p *PluginExtractEntity) normalizeTermsInQuery(ctx context.Context, query string, kbIDs []string, entityKnowledge map[string]string) string {
+	if p.graphRepo == nil || len(kbIDs) == 0 && len(entityKnowledge) == 0 {
+		return query
+	}
+	
+	normalizedQuery := query
+	termMap := make(map[string]string) // synonym -> standard term
+	
+	// Search for terms in knowledge graph across all enabled knowledge bases
+	var allRelations []*types.GraphRelation
+	
+	// Search by knowledge base
+	for _, kbID := range kbIDs {
+		graph, err := p.graphRepo.SearchNode(ctx, types.NameSpace{KnowledgeBase: kbID}, []string{})
+		if err != nil {
+			logger.Debugf(ctx, "Failed to search graph for KB %s: %v", kbID, err)
+			continue
+		}
+		allRelations = append(allRelations, graph.Relation...)
+	}
+	
+	// Search by knowledge ID
+	for knowledgeID, kbID := range entityKnowledge {
+		graph, err := p.graphRepo.SearchNode(ctx, types.NameSpace{
+			KnowledgeBase: kbID,
+			Knowledge:     knowledgeID,
+		}, []string{})
+		if err != nil {
+			logger.Debugf(ctx, "Failed to search graph for Knowledge %s: %v", knowledgeID, err)
+			continue
+		}
+		allRelations = append(allRelations, graph.Relation...)
+	}
+	
+	// Build synonym to standard term mapping from relationships
+	// Look for synonym relationships（例如我们在构图时写入的 SYNONYM_OF / 同义词）
+	for _, rel := range allRelations {
+		relTypeLower := strings.ToLower(rel.Type)
+		if rel.Type == "SYNONYM_OF" || rel.Type == "同义词" || strings.Contains(relTypeLower, "synonym") {
+			// 约定：Node1 为标准术语，Node2 为同义词
+			termMap[rel.Node2] = rel.Node1
+			termMap[rel.Node1] = rel.Node1 // Standard term maps to itself
+		}
+	}
+	
+	// Replace synonyms with standard terms in query
+	if len(termMap) > 0 {
+		for synonym, standardTerm := range termMap {
+			if synonym != standardTerm && strings.Contains(normalizedQuery, synonym) {
+				normalizedQuery = strings.ReplaceAll(normalizedQuery, synonym, standardTerm)
+				logger.Debugf(ctx, "Normalized term: '%s' -> '%s'", synonym, standardTerm)
+			}
+		}
+	}
+	
+	return normalizedQuery
 }
 
 // Extractor is a struct for extracting entities

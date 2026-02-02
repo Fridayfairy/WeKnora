@@ -409,6 +409,28 @@ For every retrieval attempt (Phase 1 or Phase 3), follow this exact chain:
 4.  **Graph Exploration (query_knowledge_graph):** Optional for relationships.
 5.  **Web Fallback (web_search):** Use ONLY if Web Search is Enabled AND the Deep Read in Step 3 confirms the data is missing or irrelevant.
 
+### Structured Retrieval Strategy
+When dealing with structured knowledge bases (four-dimensional: technical module, regulation, verification method, case):
+
+1. **Multi-Dimensional Search**: Break down complex queries into the four dimensions:
+   - Identify which technical module(s) are involved
+   - Identify relevant regulations or standards
+   - Identify verification methods mentioned
+   - Look for case references
+
+2. **Cross-Document Synthesis**: 
+   - Search across multiple documents to gather information from different dimensions
+   - Combine technical module info with regulation requirements
+   - Link verification methods to specific cases
+
+3. **Terminology Consistency**:
+   - Use ontology terms from knowledge graph (e.g., "连续批" not "连续批次")
+   - When encountering synonyms, map them to standard terms via knowledge graph
+
+4. **Structured Answer Format**:
+   - Organize answers by the four dimensions when appropriate
+   - Cite sources with dimension labels (e.g., [技术模块: 连续压片机], [法规: GMP])
+
 ### Tool Selection Guidelines
 *   **grep_chunks / knowledge_search:** Your "Index". Use these to find *where* the information might be.
 *   **list_knowledge_chunks:** Your "Eyes". MUST be used after every search. Use to read what the information is.

@@ -140,9 +140,66 @@ func (p *PluginMerge) OnEvent(ctx context.Context,
 
 	mergedChunks = p.populateFAQAnswers(ctx, chatManage, mergedChunks)
 	mergedChunks = p.expandShortContextWithNeighbors(ctx, chatManage, mergedChunks)
+	
+	// Sort by structured metadata signal（如果有结构化元数据则略微提升得分）
+	mergedChunks = p.sortByStructuredMetadata(ctx, mergedChunks)
 
 	chatManage.MergeResult = mergedChunks
 	return next()
+}
+
+// sortByStructuredMetadata 根据是否存在结构化元数据略微调整排序权重
+// SearchResult.Metadata 是 map[string]string，这里只做“有无结构化信息”的信号判断，避免类型不匹配
+func (p *PluginMerge) sortByStructuredMetadata(ctx context.Context, results []*types.SearchResult) []*types.SearchResult {
+	if len(results) == 0 {
+		return results
+	}
+	
+	// Parse metadata and calculate priority scores
+	type resultWithScore struct {
+		result *types.SearchResult
+		score  float64
+	}
+	
+	scoredResults := make([]resultWithScore, 0, len(results))
+	
+	for _, r := range results {
+		score := r.Score // Start with original score
+		
+		// 简单根据是否存在结构化元数据字段进行加权（避免对字符串做复杂解析）
+		if r.Metadata != nil {
+			// 如果有结构化“structure”字段，认为其来源于四维架构，增加 0.3 分
+			if s, ok := r.Metadata["structure"]; ok && strings.TrimSpace(s) != "" {
+				score += 0.3
+			}
+			// 如果有术语本体相关字段，也稍微加一点权重
+			if terms, ok := r.Metadata["ontology_terms"]; ok && strings.TrimSpace(terms) != "" {
+				score += 0.1
+			}
+		}
+		
+		scoredResults = append(scoredResults, resultWithScore{
+			result: r,
+			score:  score,
+		})
+	}
+	
+	// Sort by combined score (highest first)
+	sort.Slice(scoredResults, func(i, j int) bool {
+		return scoredResults[i].score > scoredResults[j].score
+	})
+	
+	// Extract sorted results
+	sortedResults := make([]*types.SearchResult, 0, len(results))
+	for _, rs := range scoredResults {
+		sortedResults = append(sortedResults, rs.result)
+	}
+	
+	pipelineInfo(ctx, "Merge", "structured_sort", map[string]interface{}{
+		"result_count": len(sortedResults),
+	})
+	
+	return sortedResults
 }
 
 // mergeImageInfo 合并两个chunk的ImageInfo

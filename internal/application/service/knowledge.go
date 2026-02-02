@@ -1028,6 +1028,120 @@ type ProcessChunksOptions struct {
 	QuestionCount            int
 }
 
+// extractStructureMetadata extracts four-dimensional structure metadata from document content
+func (s *knowledgeService) extractStructureMetadata(ctx context.Context,
+	kb *types.KnowledgeBase, knowledge *types.Knowledge, chunks []*proto.Chunk,
+) error {
+	// Skip if prompt is not configured
+	if s.config.Conversation.ExtractStructureMetadataPrompt == "" {
+		logger.Debugf(ctx, "ExtractStructureMetadataPrompt not configured, skipping metadata extraction")
+		return nil
+	}
+
+	// Merge chunk contents to get full document text
+	var contentBuilder strings.Builder
+	for _, chunk := range chunks {
+		if chunk != nil && chunk.Content != "" {
+			contentBuilder.WriteString(chunk.Content)
+			contentBuilder.WriteString("\n\n")
+		}
+	}
+	content := strings.TrimSpace(contentBuilder.String())
+	if content == "" {
+		logger.Debugf(ctx, "No content to extract metadata from")
+		return nil
+	}
+
+	// Limit content length to avoid token limits (keep first 10000 characters)
+	if len([]rune(content)) > 10000 {
+		content = string([]rune(content)[:10000])
+		logger.Debugf(ctx, "Content truncated to 10000 characters for metadata extraction")
+	}
+
+	// Get chat model for extraction
+	chatModel, err := s.modelService.GetChatModel(ctx, kb.SummaryModelID)
+	if err != nil {
+		logger.Warnf(ctx, "Failed to get chat model for metadata extraction: %v", err)
+		return nil // Non-fatal error, continue processing
+	}
+
+	// Build prompt
+	prompt := strings.ReplaceAll(s.config.Conversation.ExtractStructureMetadataPrompt, "{{content}}", content)
+
+	// Call LLM to extract metadata
+	thinking := false
+	messages := []chat.Message{
+		{
+			Role:    "user",
+			Content: prompt,
+		},
+	}
+
+	logger.Infof(ctx, "Extracting structure metadata for knowledge: %s", knowledge.ID)
+	resp, err := chatModel.Chat(ctx, messages, &chat.ChatOptions{
+		Temperature: 0.3,
+		MaxTokens:   1024,
+		Thinking:    &thinking,
+	})
+	if err != nil {
+		logger.Warnf(ctx, "Failed to extract structure metadata: %v", err)
+		return nil // Non-fatal error, continue processing
+	}
+
+	// Parse JSON response
+	type StructureMetadata struct {
+		TechnicalModule      string   `json:"technical_module"`
+		RegulationRequirement []string `json:"regulation_requirement"`
+		VerificationMethod   []string `json:"verification_method"`
+		CaseReference        []string `json:"case_reference"`
+	}
+
+	var metadata StructureMetadata
+	if err := json.Unmarshal([]byte(resp.Content), &metadata); err != nil {
+		// Try to extract JSON from response if it contains markdown code blocks
+		jsonStr := resp.Content
+		if strings.Contains(jsonStr, "```") {
+			// Extract JSON from code blocks
+			start := strings.Index(jsonStr, "{")
+			end := strings.LastIndex(jsonStr, "}")
+			if start >= 0 && end > start {
+				jsonStr = jsonStr[start : end+1]
+			}
+		}
+		if err := json.Unmarshal([]byte(jsonStr), &metadata); err != nil {
+			logger.Warnf(ctx, "Failed to parse metadata extraction response: %v, response: %s", err, resp.Content)
+			return nil // Non-fatal error
+		}
+	}
+
+	// Build metadata JSON
+	metadataMap := map[string]interface{}{
+		"structure": map[string]interface{}{
+			"technical_module":      metadata.TechnicalModule,
+			"regulation_requirement": metadata.RegulationRequirement,
+			"verification_method":    metadata.VerificationMethod,
+			"case_reference":         metadata.CaseReference,
+		},
+	}
+
+	metadataJSON, err := json.Marshal(metadataMap)
+	if err != nil {
+		logger.Warnf(ctx, "Failed to marshal metadata: %v", err)
+		return nil
+	}
+
+	// Update knowledge metadata
+	knowledge.Metadata = types.JSON(metadataJSON)
+	knowledge.UpdatedAt = time.Now()
+	if err := s.repo.UpdateKnowledge(ctx, knowledge); err != nil {
+		logger.Warnf(ctx, "Failed to update knowledge metadata: %v", err)
+		return nil // Non-fatal error
+	}
+
+	logger.Infof(ctx, "Successfully extracted and stored structure metadata for knowledge: %s", knowledge.ID)
+	return nil
+}
+
 // processChunks processes chunks and creates embeddings for knowledge content
 func (s *knowledgeService) processChunks(ctx context.Context,
 	kb *types.KnowledgeBase, knowledge *types.Knowledge, chunks []*proto.Chunk,
@@ -6520,6 +6634,13 @@ func (s *knowledgeService) ProcessDocument(ctx context.Context, t *asynq.Task) e
 			return fmt.Errorf("failed to read file from docreader: %w", err)
 		}
 		chunks = fileResp.Chunks
+	}
+
+	// Extract structure metadata from document content (non-blocking, continues even if fails)
+	if len(chunks) > 0 {
+		if err := s.extractStructureMetadata(ctx, kb, knowledge, chunks); err != nil {
+			logger.Warnf(ctx, "Failed to extract structure metadata (non-fatal): %v", err)
+		}
 	}
 
 	// 处理chunks（这会更新状态为completed）
